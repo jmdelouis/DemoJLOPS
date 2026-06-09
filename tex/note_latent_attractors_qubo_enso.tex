@@ -1,0 +1,616 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[english]{babel}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{mathtools}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{geometry}
+\usepackage{natbib}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{booktabs}
+\usepackage{xcolor}
+
+\geometry{margin=2.5cm}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!60!black,
+  citecolor=green!50!black,
+  urlcolor=blue!70!black
+}
+
+\newtheorem{remark}{Remark}
+\newtheorem{definition}{Definition}
+
+\title{Complex Latent Model with Multiple Attractors:\\
+QUBO Inference and Parametric Regression\\
+Applied to ENSO Regimes}
+
+\author{Concept Note}
+
+\date{June 2026}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+We propose a modelling framework to represent short climate time series as the
+real projection of a complex-valued dynamics evolving in a latent space structured
+around multiple attractors. Each attractor corresponds to a dynamical regime
+characterised by a complex amplitude, a characteristic frequency, and an energy
+level. Discrete internal states $k_t$ modulate the effective amplitude within
+each attractor. Transitions between attractors are constrained by the instantaneous
+phase of the intrinsic dynamics. State sequence inference is performed either by
+the Viterbi algorithm or, more globally, by a QUBO formulation that enforces a
+budget on cumulative dynamic energy variations $\Delta E_{\rm dyn}$. The minimal
+configuration ($M=2$ attractors, $K=4$ internal states, $T=160$ quarterly time
+steps) yields a QUBO with 1280 binary variables, solvable without dedicated
+quantum hardware. The analogy with concepts from quantum physics serves as a
+mathematical metaphor only: no quantum hypothesis is made about the climate system.
+\end{abstract}
+
+\tableofcontents
+\bigskip\hrule\bigskip
+
+%------------------------------------------------------------
+\section{Introduction and Motivation}
+%------------------------------------------------------------
+
+Low-frequency climate variability exhibits behaviours that stationary linear models
+struggle to capture: alternation of regimes with distinct spectral properties,
+rapid transitions between them, and slow modulation of their occurrence frequency
+linked, for instance, to long-term climate change \citep{Neelin1998,Ghil2002}.
+The ENSO Ni\~{n}o\,3.4 index, which measures monthly sea surface temperature (SST)
+anomalies in the central equatorial Pacific, is a canonical example: it oscillates
+with a pseudo-period of 2 to 7 years, but its amplitude, frequency, and asymmetry
+vary across decades \citep{Trenberth1997,Rasmusson1982}.
+
+Markov regime-switching models \citep{Hamilton1989,Kim1999} provide a natural
+framework for such systems. However, they generally do not constrain transitions
+through the intrinsic phase of the dynamics, and inference is typically local
+(Viterbi or Kalman smoothing), without natural integration of global energy
+balance constraints.
+
+We enrich this framework along three lines:
+\begin{itemize}
+  \item a complex latent space structured around attractors, each carrying a
+        characteristic frequency and discrete internal states $k_t$;
+  \item attractor transitions modulated by the instantaneous phase, inspired by
+        the seasonal phase locking observed in ENSO \citep{Tziperman1994};
+  \item a QUBO formulation \citep{Glover2019,Lucas2014} enforcing a budget on
+        cumulative dynamic energy variations $\Delta E_{\rm dyn}$.
+\end{itemize}
+
+The analogy with an effective particle hopping between the sites of a small
+discrete molecule is used as an intuitive guide only. It does not constitute
+a physical claim about the quantum nature of climate dynamics.
+
+%------------------------------------------------------------
+\section{ENSO Ni\~{n}o\,3.4 Data}
+\label{sec:enso}
+%------------------------------------------------------------
+
+\subsection{Definition of the Ni\~{n}o\,3.4 index}
+
+The Ni\~{n}o\,3.4 index is the monthly SST anomaly averaged over the region
+$5^{\circ}$N--$5^{\circ}$S, $170^{\circ}$W--$120^{\circ}$W in the equatorial
+Pacific Ocean \citep{Trenberth1997}. This region is widely recognised as a
+diagnostic of ENSO: it captures the variability associated with both El~Ni\~{n}o
+events (positive SST anomaly, enhanced convection) and La~Ni\~{n}a events
+(negative SST anomaly, intensified trade winds).
+
+\subsection{Data sources}
+
+Two reference datasets are commonly used:
+
+\paragraph{ERSSTv5.}
+The Extended Reconstructed Sea Surface Temperature version~5, produced by
+NOAA/NCEI \citep{Huang2017}, is a global monthly reconstruction at
+$2^{\circ}\times 2^{\circ}$ resolution available from 1854 to present. It is
+built by optimal interpolation of in-situ observations (buoys, merchant ships)
+against a background climatology. The period 1950--present is considered most
+reliable owing to the densification of observation networks.
+
+\paragraph{HadSST4.}
+The HadSST4 dataset, produced by the UK Met Office Hadley Centre
+\citep{Kennedy2019}, incorporates more detailed instrumental bias corrections
+and is often preferred for long-term trend studies. It covers 1850--present.
+
+For the present model, we use ERSSTv5 monthly data over the period 1983--2022
+($T_{\rm raw}=480$ monthly points).
+
+\subsection{Pre-processing}
+
+The pre-processing pipeline consists of four steps:
+
+\begin{enumerate}
+  \item \textbf{Anomaly computation}: subtraction of the monthly climatology
+        computed over the 1981--2010 reference period, in order to remove the
+        mean seasonal cycle.
+  \item \textbf{Optional smoothing}: application of a 3-month running mean to
+        attenuate synoptic noise.
+  \item \textbf{Sub-sampling}: retention of one value per season (DJF, MAM,
+        JJA, SON), yielding $T = 4 \times 40 = 160$ quarterly points over
+        1983--2022. This choice is driven by the need to keep the QUBO problem
+        tractable (see Section~\ref{sec:qubo_size}).
+  \item \textbf{Normalisation}: zero-mean, unit-variance scaling over the
+        retained period.
+\end{enumerate}
+
+The resulting series $y_t$, $t=1,\dots,160$, is the input to the model.
+
+\begin{remark}
+The quarterly time step preserves the bulk of ENSO interannual variability
+(2--7 year period $\to$ 8--28 points per cycle) while keeping the binary
+variable count manageable. An extension to monthly resolution would require
+temporal dimension reduction (EOF or wavelet representation) before applying
+the QUBO solver.
+\end{remark}
+
+%------------------------------------------------------------
+\section{Complex Latent Space and Multi-Attractor Model}
+\label{sec:model}
+%------------------------------------------------------------
+
+\subsection{Latent variable and projection}
+
+Given the observed series $y_t \in \mathbb{R}$, we postulate the existence of
+a complex latent variable $z_t \in \mathbb{C}$ such that:
+\begin{equation}
+  y_t = \Re(z_t) + \epsilon_t,
+  \qquad \epsilon_t \sim \mathcal{N}(0,\sigma_{i_t}^2).
+  \label{eq:obs}
+\end{equation}
+The imaginary part of $z_t$ encodes a phase dynamics that is not directly
+observable, analogous to the internal state of an oscillator.
+
+\subsection{Multi-attractor structure}
+
+At each time $t$, the system is associated with an active attractor
+$i_t \in \{1,\dots,M\}$ and a discrete internal state
+$k_t \in \mathcal{K}$, $|\mathcal{K}|=K$. The baseline configuration is
+$M=2$ and $K=4$, with $k \in \{-1,-\tfrac{1}{2},+\tfrac{1}{2},+1\}$
+representing four anomaly levels (strong La~Ni\~{n}a, moderate La~Ni\~{n}a,
+moderate El~Ni\~{n}o, strong El~Ni\~{n}o).
+
+The latent dynamics within attractor $i$ is written as:
+\begin{equation}
+  z_t = A_{i_t}\,k_t\,\exp\!\left(j\,2\pi\,\Delta T_{i_t}\,t\right) + C_{i_t},
+  \label{eq:latent}
+\end{equation}
+where the parameters of attractor $i$ are:
+\begin{itemize}
+  \item $A_i \in \mathbb{C}$: complex amplitude (gauge: $\phi_i=0$, $A_i$ free);
+  \item $C_i \in \mathbb{C}$: complex centre (offset);
+  \item $\Delta T_i \in \mathbb{R}^+$: reduced frequency, inverse of the
+        characteristic pseudo-period in units of the time step.
+\end{itemize}
+
+The real observable model reads:
+\begin{equation}
+  y_t = \Re\!\left[A_{i_t}\,k_t\,e^{j2\pi\Delta T_{i_t} t} + C_{i_t}\right]
+        + \epsilon_t.
+\end{equation}
+
+\begin{remark}[Gauge convention]
+The product $A_i e^{j\phi_i}$ is non-identifiable in general. We fix
+$\phi_i = 0$ and let $A_i \in \mathbb{C}$ absorb the intrinsic phase, so that
+only three real parameters $(a^{(R)}_i, a^{(I)}_i, c^{(R)}_i)$ need to be
+estimated per attractor (see Section~\ref{sec:regression}).
+\end{remark}
+
+%------------------------------------------------------------
+\section{Dynamic Energy and $\Delta E_{\rm dyn}$ Variations}
+\label{sec:energy}
+%------------------------------------------------------------
+
+\subsection{Instantaneous energy and site levels}
+
+The dynamic energy associated with state $(i,k)$ is defined as:
+\begin{equation}
+  E_{\rm dyn}(i,k) \;=\; \alpha_i\,|A_i\,k|^2 \;+\; \beta_i\,|\Delta T_i|^2,
+  \label{eq:edyn}
+\end{equation}
+with $\alpha_i \geq 0$ and $\beta_i \geq 0$. The first term represents the cost
+associated with the effective oscillation amplitude; the second term penalises
+fast attractors. The total instantaneous energy includes a site level and a slow
+forcing term:
+\begin{equation}
+  E_t \;=\; E_i^{(0)} + E_{\rm dyn}(i_t,k_t) + Q_t,
+  \qquad Q_t = q_0 + q_1\,t.
+\end{equation}
+
+\subsection{Energy variations and non-divergence constraint}
+\label{sec:deltaE}
+
+The physically relevant quantity is the \emph{variation} of dynamic energy when
+the internal state changes:
+\begin{equation}
+  \Delta E_{\rm dyn}(t) \;=\; E_{\rm dyn}(i_t,k_t) - E_{\rm dyn}(i_{t-1},k_{t-1}).
+  \label{eq:deltaEdyn}
+\end{equation}
+
+We require that the cumulative sum of these variations remains bounded over any
+finite horizon:
+\begin{equation}
+  \left|\sum_{t=2}^{T}\Delta E_{\rm dyn}(t)\right|
+  \;=\;
+  \left|E_{\rm dyn}(i_T,k_T) - E_{\rm dyn}(i_1,k_1)\right|
+  \;\leq\; \Delta_{\max}.
+  \label{eq:constraint_bounded}
+\end{equation}
+This condition is automatically satisfied when $\mathcal{K}$ is a finite bounded
+alphabet, since $E_{\rm dyn}$ is then bounded. It ensures that the system does
+not drift toward states of arbitrarily high or low energy.
+
+\begin{remark}
+Formulating the constraint in terms of $\Delta E_{\rm dyn}$ rather than absolute
+energy has three advantages: (i)~it is invariant to constant shifts of the energy
+levels; (ii)~it does not require an external energy proxy; (iii)~the parameters
+$\alpha_i$ and $\beta_i$ only need to rank the energy cost of different $k$
+levels relative to each other, not to match an observable energy scale.
+\end{remark}
+
+On sliding windows $W=[t_a,t_b]$ of length $W_{\rm size}$, we impose a soft
+balance penalty:
+\begin{equation}
+  \mathcal{L}_{\rm energy} \;=\; \mu\sum_W
+  \left(\sum_{t\in W}\Delta E_{\rm dyn}(t)\right)^{\!2}
+  \;=\;
+  \mu\sum_W
+  \left(E_{\rm dyn}(i_{t_b},k_{t_b}) - E_{\rm dyn}(i_{t_a},k_{t_a})\right)^{\!2},
+  \label{eq:Lenergy}
+\end{equation}
+which drives cumulative energy variation toward zero on each window without
+requiring any external target $\mathcal{E}_W^{\rm target}$.
+
+\subsection{Expression in QUBO variables}
+
+Denoting $E_{i,k} = E_{\rm dyn}(i,k)$ and the binary variables $x_{t,i,k}$
+(defined in Section~\ref{sec:qubo}), the variation at time $t$ reads:
+\begin{equation}
+  \Delta E_{\rm dyn}(t) \;=\;
+  \sum_{i,k} E_{i,k}\,x_{t,i,k} - \sum_{i,k} E_{i,k}\,x_{t-1,i,k}.
+\end{equation}
+
+After expansion, the penalty \eqref{eq:Lenergy} is quadratic in the binary
+variables and integrates naturally into the QUBO objective.
+
+%------------------------------------------------------------
+\section{Phase-Dependent Transitions}
+\label{sec:transitions}
+%------------------------------------------------------------
+
+\subsection{Base transition matrix}
+
+Transitions are modelled by a first-order Markov chain on pairs $(i_t,k_t)$.
+The base inter-attractor transition probability is:
+\begin{equation}
+  P_{ij}^{(0)} \;=\; p(i_t=j \mid i_{t-1}=i), \qquad \sum_j P_{ij}^{(0)}=1.
+\end{equation}
+
+\subsection{Phase modulation}
+
+Inspired by the seasonal phase locking of ENSO \citep{Tziperman1994,Neelin1998},
+we assume that attractor transitions are favoured at particular phases of the
+source attractor's intrinsic dynamics. The instantaneous phase of attractor $i$
+at time $t$ is:
+\begin{equation}
+  \theta_i(t) \;=\; 2\pi\,\Delta T_i\,t.
+\end{equation}
+
+We introduce a modulation function:
+\begin{equation}
+  g_{ij}(t) \;=\; \exp\!\left[-\lambda_{ij}
+  \cos^2\!\left(\theta_i(t)-\theta_{ij}^{\star}\right)\right],
+\end{equation}
+where $\theta_{ij}^{\star}$ is the preferred transition phase for $i \to j$
+and $\lambda_{ij} \geq 0$ controls the rigidity. For $\lambda_{ij}=0$,
+$g_{ij}=1$ (unconstrained transitions); for $\lambda_{ij} \gg 1$, transitions
+are concentrated near $\theta_i(t) \approx \theta_{ij}^{\star} + \pi/2$.
+
+The effective transition probability is:
+\begin{equation}
+  p(i_t=j \mid i_{t-1}=i, t) \;=\;
+  \frac{P_{ij}^{(0)}\,g_{ij}(t)}{\displaystyle\sum_{\ell=1}^{M}P_{i\ell}^{(0)}\,g_{i\ell}(t)}.
+  \label{eq:trans_eff}
+\end{equation}
+
+%------------------------------------------------------------
+\section{Discrete Inference via the Viterbi Algorithm}
+\label{sec:viterbi}
+%------------------------------------------------------------
+
+The Viterbi algorithm \citep{Viterbi1967,Rabiner1989} finds the most probable
+state sequence:
+\begin{equation}
+  s_{1:T}^{\star} \;=\; \arg\max_{s_{1:T}}
+  \left[\log p(s_1) + \sum_{t=2}^{T}\log p(s_t \mid s_{t-1},t)
+  + \sum_{t=1}^{T}\log p(y_t \mid s_t,\theta)\right],
+\end{equation}
+with the Gaussian emission log-likelihood:
+\begin{equation}
+  \log p(y_t \mid s_t=(i,k),\theta)
+  \;=\; -\frac{(y_t-\hat{y}_{t,i,k})^2}{2\sigma_i^2} + \mathrm{const},
+  \qquad
+  \hat{y}_{t,i,k} = \Re\!\left[A_i k\,e^{j2\pi\Delta T_i t} + C_i\right].
+\end{equation}
+
+Complexity on the augmented state space $(i,k)$ is $\mathcal{O}(T\cdot(MK)^2)$.
+For $M=2$, $K=4$, $T=160$: $(MK)^2=64$, giving approximately $10^4$
+operations --- negligible in practice. Viterbi serves as a baseline and as a
+warm-start initialiser for the QUBO solver.
+
+%------------------------------------------------------------
+\section{QUBO Formulation and Problem Size}
+\label{sec:qubo}
+%------------------------------------------------------------
+
+\subsection{Motivation}
+
+Viterbi minimises a local cost (successive transitions) but cannot naturally
+enforce global constraints such as the energy variation balance over entire
+windows \eqref{eq:Lenergy}. The QUBO (Quadratic Unconstrained Binary
+Optimization) formulation \citep{Glover2019} provides this framework: discrete
+state inference is expressed as the minimisation of a binary quadratic function
+incorporating all constraint terms.
+
+\subsection{Problem size reduction}
+\label{sec:qubo_size}
+
+The binary vector length is $N_{\rm QUBO} = T \times M \times K$.
+With the retained choices:
+\begin{equation}
+  N_{\rm QUBO} \;=\; 160 \times 2 \times 4 \;=\; 1280.
+\end{equation}
+
+\begin{table}[h]
+\centering
+\caption{QUBO dimensioning parameters.}
+\begin{tabular}{lll}
+\toprule
+Parameter & Value & Justification \\
+\midrule
+$T$            & 160  & 4 steps/year $\times$ 40 years (quarterly, 1983--2022) \\
+$M$            & 2    & quasi-biennial vs.\ low-frequency regime \\
+$K$            & 4    & $k\in\{-1,-\frac{1}{2},+\frac{1}{2},+1\}$ \\
+$N_{\rm QUBO}$ & 1280 & tractable with classical simulated annealing \\
+\bottomrule
+\end{tabular}
+\label{tab:qubo_size}
+\end{table}
+
+The $Q$ matrix is $1280 \times 1280$: dense in transition and energy balance
+blocks, sparse otherwise. This problem is solvable by simulated annealing
+\citep{Kirkpatrick1983} or any classical QUBO solver without dedicated quantum
+hardware.
+
+\subsection{Binary encoding}
+
+\begin{equation}
+  x_{t,i,k} \in \{0,1\},
+  \qquad
+  x_{t,i,k}=1 \;\Longleftrightarrow\; (i_t=i,\;k_t=k),
+  \qquad
+  \sum_{i=1}^{M}\sum_{k=1}^{K} x_{t,i,k}=1 \;\;\forall t.
+\end{equation}
+
+\subsection{Objective function terms}
+
+\paragraph{Reconstruction.}
+\begin{equation}
+  \mathcal{L}_{\rm obs} \;=\;
+  \sum_{t,i,k}(y_t-\hat{y}_{t,i,k})^2\,x_{t,i,k}.
+\end{equation}
+This term is linear in $x$ and sits on the diagonal of $Q$.
+
+\paragraph{Transitions.}
+\begin{equation}
+  \mathcal{L}_{\rm trans} \;=\;
+  \sum_{t=2}^{T}\sum_{(i,k)}\sum_{(j,l)}
+  c_{t,(i,k)\to(j,l)}^{\rm trans}\,x_{t-1,i,k}\,x_{t,j,l},
+\end{equation}
+with:
+\begin{equation}
+  c_{t,(i,k)\to(j,l)}^{\rm trans}
+  \;=\;
+  -\log P_{ij}^{(0)}
+  \;+\; \lambda_{ij}\cos^2\!\left(2\pi\Delta T_i t - \theta_{ij}^{\star}\right).
+\end{equation}
+
+\paragraph{Energy variation balance.}
+Partitioning $[1,T]$ into non-overlapping windows of length $W_{\rm size}=4$:
+\begin{equation}
+  \mathcal{L}_{\rm energy} \;=\;
+  \mu\sum_W
+  \!\left(\sum_{t\in W}\sum_{i,k} E_{i,k}(x_{t,i,k}-x_{t-1,i,k})\right)^{\!2},
+  \qquad E_{i,k} = \alpha_i|A_i k|^2 + \beta_i|\Delta T_i|^2.
+\end{equation}
+
+\paragraph{One-hot constraint.}
+\begin{equation}
+  \mathcal{L}_{\rm onehot} \;=\;
+  \rho\sum_{t=1}^{T}\!\left(\sum_{i,k} x_{t,i,k}-1\right)^{\!2}.
+\end{equation}
+
+\paragraph{Global objective.}
+\begin{equation}
+  \mathcal{L}_{\rm QUBO} \;=\;
+  \mathcal{L}_{\rm obs}
+  + \lambda_{\rm trans}\mathcal{L}_{\rm trans}
+  + \lambda_{\rm energy}\mathcal{L}_{\rm energy}
+  + \lambda_{\rm onehot}\mathcal{L}_{\rm onehot}
+  \;=\; x^{\top}Q\,x.
+  \label{eq:LQUBO}
+\end{equation}
+
+The solution is $x^{\star} = \arg\min_{x \in \{0,1\}^{N_{\rm QUBO}}} x^{\top}Qx$,
+from which $(i_t^{\star},k_t^{\star}) = \arg\max_{i,k} x_{t,i,k}^{\star}$.
+
+%------------------------------------------------------------
+\section{Continuous Parameter Estimation}
+\label{sec:regression}
+%------------------------------------------------------------
+
+\subsection{Alternating strategy (EM-type)}
+
+\begin{enumerate}
+  \item Fix $(i_t,k_t)$ and estimate parameters by regression.
+  \item Fix parameters and re-estimate $(i_t,k_t)$ by Viterbi then QUBO.
+  \item Repeat until convergence of $\mathcal{L}_{\rm QUBO}$.
+\end{enumerate}
+
+\subsection{Estimation of $A_i$ and $C_i$}
+
+For attractor $i$ active at times $\mathcal{T}_i=\{t:i_t=i\}$, set
+$u_t = k_t e^{j2\pi\Delta T_i t}$ and minimise:
+\begin{equation}
+  \min_{A_i,C_i}\sum_{t\in\mathcal{T}_i}[y_t - \Re(A_i u_t + C_i)]^2.
+\end{equation}
+Writing $A_i = a^{(R)} + j a^{(I)}$, this becomes a ridge regression on three
+real parameters:
+\begin{equation}
+  \Re(A_i u_t + C_i)
+  \;=\; a^{(R)}\Re(u_t) - a^{(I)}\Im(u_t) + c^{(R)},
+  \qquad
+  \hat{b}_i = (X_i^{\top}X_i + \lambda I)^{-1}X_i^{\top}\mathbf{y}_i.
+\end{equation}
+Note that $c^{(I)}$ (the imaginary part of $C_i$) is not identifiable from
+real observations alone; it is set to zero.
+
+\subsection{Estimation of $\Delta T_i$}
+
+The frequency $\Delta T_i$ is non-linear. Grid search over candidate frequencies:
+\begin{equation}
+  \hat{\Delta T}_i = \arg\min_{\Delta T\in\Omega}\;
+  \min_{A_i,C_i}\sum_{t\in\mathcal{T}_i}
+  [y_t - \Re(A_i k_t e^{j2\pi\Delta T t} + C_i)]^2,
+\end{equation}
+where $\Omega$ spans periods of 2 to 7 years
+($\Delta T \in [1/28,\,1/8]$ in quarterly-step units). Refined by
+\texttt{scipy.optimize.least\_squares} around the grid minimum.
+
+\subsection{Transition probability estimation}
+
+From an estimated sequence $\{i_t\}$:
+\begin{equation}
+  \hat{P}_{ij}^{(0)} \;=\;
+  \frac{N_{ij}+a}{\sum_{\ell}(N_{i\ell}+a)},
+  \qquad N_{ij}=\#\{t:i_{t-1}=i,\,i_t=j\},
+\end{equation}
+with $a>0$ a Laplace pseudo-count. Phase parameters
+$(\lambda_{ij},\theta_{ij}^{\star})$ are estimated by multinomial logistic
+regression on the transition times.
+
+\subsection{Energy parameters}
+
+In the first version, we fix $\alpha_i=1$, $\beta_i=0$ (the frequency cost
+term is neglected) and $E_i^{(0)}=0$. The energy variation constraint then
+reduces to:
+\begin{equation}
+  \Delta E_{\rm dyn}(t) = |A_{i_t}|^2 k_t^2 - |A_{i_{t-1}}|^2 k_{t-1}^2.
+\end{equation}
+This minimal form constrains the squared amplitude not to drift monotonically,
+without requiring any additional parameter.
+
+%------------------------------------------------------------
+\section{Full Hybrid Algorithm}
+\label{sec:algo}
+%------------------------------------------------------------
+
+\begin{algorithm}[H]
+\caption{Hybrid algorithm alternating regression and QUBO inference}
+\label{alg:hybrid}
+\begin{algorithmic}[1]
+\Require Normalised series $y_t$, $t=1,\dots,T=160$;
+         $M=2$, $K=4$; window size $W_{\rm size}=4$
+\Ensure Estimated sequence $(i_t^{\star},k_t^{\star})$ and parameters $\hat{\theta}$
+
+\State \textbf{Initialisation}: segment $y_t$ by $k$-means ($M$ clusters) or
+       Gaussian HMM. Initialise $(i_t^{(0)},k_t^{(0)})$ by local amplitude
+       quantisation.
+
+\For{$n = 1, 2, \dots$ until convergence}
+
+  \State \textit{Regression step} (states fixed):
+  \For{$i = 1, \dots, M$}
+    \State Estimate $\hat{\Delta T}_i$ by frequency grid search
+    \State Estimate $(\hat{A}_i, \hat{C}_i)$ by ridge regression
+    \State Estimate $\hat{\sigma}_i^2$ from residuals
+  \EndFor
+  \State Estimate $\hat{P}_{ij}^{(0)}$ by regularised counting
+  \State Estimate $(\hat{\lambda}_{ij}, \hat{\theta}_{ij}^{\star})$ by logistic regression
+
+  \State \textit{Viterbi baseline}: compute $(i_t^{\rm V}, k_t^{\rm V})$
+
+  \State \textit{QUBO inference} (parameters fixed):
+  \State Build matrix $Q$ according to \eqref{eq:LQUBO}
+  \State Initialise simulated annealing from $(i_t^{\rm V}, k_t^{\rm V})$
+  \State Solve $x^{\star} = \arg\min_{x \in \{0,1\}^{1280}}\; x^{\top}Qx$
+  \State Decode $(i_t^{\star}, k_t^{\star})$ from $x^{\star}$
+
+  \State Evaluate $\mathcal{L}_{\rm QUBO}$; stop if converged
+
+\EndFor
+\end{algorithmic}
+\end{algorithm}
+
+%------------------------------------------------------------
+\section{Discussion}
+\label{sec:discussion}
+%------------------------------------------------------------
+
+\subsection{Identifiability}
+
+For $M=2$ and $K=4$ fixed, the free scalar parameter count is approximately 24
+(frequencies $\Delta T_i$, complex amplitudes $A_i$, offsets $C_i$, noise
+variances $\sigma_i^2$, transition probabilities $P_{ij}^{(0)}$ and phase
+parameters). With $T=160$ observations and ridge regularisation this is
+reasonable, but requires:
+\begin{itemize}
+  \item fixing the gauge convention ($\phi_i=0$) to avoid phase redundancy;
+  \item pre-specifying the $k$ alphabet (not learned from data);
+  \item systematic validation on synthetic data before real application.
+\end{itemize}
+
+\subsection{Application to ENSO}
+
+For the Ni\~{n}o\,3.4 index, the two attractors could correspond to:
+(1) a quasi-biennial regime ($P \approx 3$ years), dominant in the 1990s;
+(2) a low-frequency regime ($P \approx 6$ years), associated with prolonged
+La~Ni\~{n}a episodes. The phase constraint provides a testable hypothesis: do
+attractor transitions preferentially occur in boreal autumn-winter, consistent
+with the observed seasonal phase locking of ENSO \citep{Tziperman1994}?
+The slow forcing $Q_t = q_0 + q_1 t$ allows testing whether the frequency of
+extreme regimes has evolved over the 40-year record \citep{Cai2014}.
+
+\subsection{Extension to quantum solvers}
+
+For larger configurations ($T>500$, $M>3$), the classical QUBO solver becomes
+expensive. Quantum annealing (D-Wave) \citep{Johnson2011} or variational quantum
+optimisation (QAOA) \citep{Farhi2014} could be considered, but their advantage
+over classical solvers on dense problems of size $\sim 10^3$ remains debated.
+
+%------------------------------------------------------------
+\section{Conclusion}
+%------------------------------------------------------------
+
+We have presented a compact modelling framework for the analysis of ENSO regimes,
+combining: a complex latent space with multiple attractors; phase-modulated
+transitions; and global QUBO inference under a non-divergence constraint on
+dynamic energy variations $\Delta E_{\rm dyn}$. The minimal configuration
+($M=2$, $K=4$, $T=160$) yields a 1280-variable QUBO solvable by classical
+simulated annealing. The next step is a Python demonstration notebook on
+synthetic data, followed by application to the Ni\~{n}o\,3.4 ERSSTv5 time series.
+
+%------------------------------------------------------------
+\bibliographystyle{plainnat}
+\bibliography{refs_latent_attractors_enso}
+%------------------------------------------------------------
+
+\end{document}
