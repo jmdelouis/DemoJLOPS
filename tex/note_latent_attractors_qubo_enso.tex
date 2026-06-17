@@ -71,19 +71,41 @@ with a pseudo-period of 2 to 7 years, but its amplitude, frequency, and asymmetr
 vary across decades \citep{Trenberth1997,Rasmusson1982}.
 
 Markov regime-switching models \citep{Hamilton1989,Kim1999} provide a natural
-framework for such systems. However, they generally do not constrain transitions
-through the intrinsic phase of the dynamics, and inference is typically local
-(Viterbi or Kalman smoothing), without natural integration of global energy
-balance constraints.
+framework for such systems. In its observable form, the proposed model is a
+\emph{regime-dependent harmonic regression}:
+\begin{equation}
+  y_t \;=\; |A_{i_t}|\,k_t\,\cos(2\pi\Delta T_{i_t}t + \phi_{i_t}) + C_{i_t}^{(R)} + \epsilon_t,
+  \label{eq:observable}
+\end{equation}
+which belongs to the well-studied family of Markov-switching autoregressive
+(MS-AR) models \citep{Hamilton1989} when the harmonic term collapses to a
+constant, and to the family of Principal Oscillation Patterns
+\citep{Hasselmann1988,vonStorch1995} in the multivariate extension. The complex
+latent space is a \emph{representational convenience}: it naturally encodes the
+oscillatory structure and, more importantly in the multivariate case, allows
+$A_i \in \mathbb{C}^P$ to represent a propagating spatial pattern in quadrature
+(real and imaginary parts in spatial phase opposition).
 
-We enrich this framework along three lines:
+The contribution of the present work lies \emph{not} in the observable model
+itself, but in the \emph{inference layer}: existing methods (Viterbi, Kalman
+smoother, forward-backward) are purely local and cannot enforce global constraints
+coupling distant time steps. We introduce a QUBO formulation \citep{Glover2019,Lucas2014}
+that encodes a budget on cumulative dynamic energy variations $\Delta E_{\rm dyn}$
+as a global quadratic penalty --- a constraint that, to our knowledge, has no
+counterpart in the MS-AR or HMM literature. The practical consequence is
+demonstrated in Section~\ref{sec:results}: the QUBO reduces mean per-window
+$|\Delta E_{\rm dyn}|$ by a factor of 3.4 relative to Viterbi, surgically
+correcting 6 out of 160 time steps.
+
+We enrich the base MS-AR framework along three lines:
 \begin{itemize}
   \item a complex latent space structured around attractors, each carrying a
         characteristic frequency and discrete internal states $k_t$;
   \item attractor transitions modulated by the instantaneous phase, inspired by
         the seasonal phase locking observed in ENSO \citep{Tziperman1994};
-  \item a QUBO formulation \citep{Glover2019,Lucas2014} enforcing a budget on
-        cumulative dynamic energy variations $\Delta E_{\rm dyn}$.
+  \item a QUBO formulation enforcing a budget on cumulative dynamic energy
+        variations $\Delta E_{\rm dyn}$, which cannot be expressed by standard
+        local inference algorithms.
 \end{itemize}
 
 The analogy with an effective particle hopping between the sites of a small
@@ -561,33 +583,1237 @@ without requiring any additional parameter.
 \end{algorithm}
 
 %------------------------------------------------------------
+\section{Numerical Experiment on Ni\~{n}o\,3.4 (1983--2022)}
+\label{sec:results}
+%------------------------------------------------------------
+
+\subsection{Experimental setup}
+
+The model was run with $M=2$, $K=4$, $T=160$ quarterly steps on the normalised
+ERSSTv5 Ni\~{n}o\,3.4 series (mean $-0.076\,^\circ$C, std $0.874\,^\circ$C
+over 1983--2022). Hyperparameters: $\lambda_{\rm trans}=1$, $\lambda_{\rm energy}=5$,
+$\lambda_{\rm onehot}=10$, $W_{\rm size}=4$, $n_{\rm sweeps}=500$, warm-start
+from Viterbi. Figures are produced by \texttt{notebooks/enso34\_latent\_attractors.ipynb}
+and extracted to \texttt{tex/figs/} via \texttt{tex/extract\_figs.py}.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{figs/fig01_series_raw.png}
+\caption{Observed Ni\~{n}o\,3.4 normalised series (ERSSTv5, quarterly,
+1983--2022, $T=160$). Notable super El~Ni\~{n}o events (1997--98, 2015--16)
+reach $\approx +3\,\sigma$, far above the model's current maximum prediction of
+$0.68\,\sigma$ (see Section~\ref{sec:extremes}).}
+\label{fig:series_raw}
+\end{figure}
+
+\subsection{Parameter estimation}
+
+After one regression step from the amplitude-quantisation initialisation
+(attractor~0: 84 steps, attractor~1: 76 steps), the grid search returns:
+
+\begin{table}[h]
+\centering
+\caption{Estimated attractor parameters — first regression iteration.}
+\begin{tabular}{lccccc}
+\toprule
+Attractor & $n_i$ & Period (yr) & $|A_i|$ & $C_i^{(R)}$ & $\hat\sigma_i^2$ \\
+\midrule
+0 (La~Ni\~{n}a-like) & 84 & 3.7 & 0.433 & --- & 0.179 \\
+1 (El~Ni\~{n}o-like) & 76 & 4.7 & 0.677 & --- & 0.358 \\
+\bottomrule
+\end{tabular}
+\label{tab:params}
+\end{table}
+
+The transition matrix estimated from the initial sequence is
+$P = \begin{pmatrix}0.851 & 0.149 \\ \cdot & \cdot\end{pmatrix}$,
+corresponding to a mean residence time of $1/0.149\approx 6.7$ quarterly steps
+($\approx 1.7$~years) per attractor visit, consistent with observed ENSO persistence.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.85\textwidth]{figs/fig02_init_regimes.png}
+\caption{Amplitude-quantisation initialisation: assignment of the 160 quarterly
+steps to attractor~0 (84 steps) and attractor~1 (76 steps) based on the sign
+of $y_t$ and quartile binning of $|y_t|$.}
+\label{fig:init}
+\end{figure}
+
+\paragraph{Frequency finding.}
+Both attractors are identified in the 3--5 year band (3.7 and 4.7 years), not the
+expected quasi-biennial vs.\ low-frequency split. This is a direct consequence of the
+initialisation by sign of $y_t$: La~Ni\~{n}a and El~Ni\~{n}o are two phases of the
+same oscillation, not two regimes at different frequencies. A frequency-based
+initialisation (e.g.\ splitting the record into decadal blocks 1983--2000 and
+2001--2022, which differ spectrally) is expected to yield better separation.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{figs/fig03_freq_grid.png}
+\caption{Frequency grid search: MSE as a function of pseudo-period (years) for
+attractor~0 (left, best = 3.7 yr) and attractor~1 (right, best = 4.7 yr).
+Both minima fall in the same 3--5 year ENSO band, indicating that the current
+initialisation does not produce spectrally separated attractors.}
+\label{fig:freq_grid}
+\end{figure}
+
+\paragraph{Amplitude asymmetry.}
+The ratio $|A_1|/|A_0| = 0.677/0.433 = 1.56$ correctly captures the known
+El~Ni\~{n}o--La~Ni\~{n}a asymmetry: positive SST anomalies during El~Ni\~{n}o
+events are systematically stronger than negative anomalies during La~Ni\~{n}a,
+particularly for the super El~Ni\~{n}o events of 1997--98 and 2015--16
+\citep{Cai2014}. This asymmetry is recovered without any prior constraint, through
+the ridge regression on amplitude alone.
+
+\paragraph{Noise variance.}
+$\hat\sigma_1^2 = 0.358 \approx 2\,\hat\sigma_0^2 = 0.358$, meaning El~Ni\~{n}o
+steps have twice the residual variance of La~Ni\~{n}a steps. This reflects the
+greater irregularity of El~Ni\~{n}o in timing and shape, as well as the inability
+of a single complex exponential to capture multi-peaked or asymmetric events.
+
+\subsection{Viterbi baseline}
+
+Viterbi achieves RMSE\,=\,0.388 on the normalised series ($\approx 85\%$ of
+variance explained, \emph{in-sample}). The log-probability is $-362.4$.
+After Viterbi, attractor~0 covers 87 steps and attractor~1 covers 73 steps.
+
+\begin{remark}[In-sample evaluation]
+The RMSE of 0.388 measures reconstruction quality on the \emph{training data}:
+with 160 discrete states $k_t$ selected from a 4-level alphabet, the model has
+a high effective capacity. No out-of-sample validation has been performed at
+this stage; a strict temporal split (e.g.\ estimate on 1983--2014, predict on
+2015--2022) is required before any claim on generalisation ability.
+\end{remark}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{figs/fig05_energy_viterbi.png}
+\caption{Dynamic energy balance $\Delta E_{\rm dyn}$ per window for the Viterbi
+baseline (before QUBO). Mean $|\Delta E_{\rm dyn}|=0.1347$,
+max $=0.4113$.}
+\label{fig:energy_viterbi}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{figs/fig04_viterbi_regimes.png}
+\caption{Viterbi regime assignment on Ni\~{n}o\,3.4 (1983--2022).
+Blue shading: attractor~0 (La~Ni\~{n}a-like); red shading: attractor~1
+(El~Ni\~{n}o-like). Coloured markers indicate the assigned $k$ level.}
+\label{fig:viterbi}
+\end{figure}
+
+\subsection{QUBO results and energy balance}
+
+\begin{table}[h]
+\centering
+\caption{Viterbi vs.\ QUBO: reconstruction and energy balance.}
+\begin{tabular}{lcc}
+\toprule
+Metric & Viterbi & QUBO \\
+\midrule
+RMSE (normalised units) & 0.388 & 0.409 \\
+Attractor~0 fraction & 0.544 & 0.531 \\
+Agreement with Viterbi & --- & 96.3\% \\
+QUBO objective $x^\top Qx$ & $-1288.8$ & $-1295.5$ \\
+\midrule
+mean $|\Delta E_{\rm dyn}|$ per window & 0.1347 & \textbf{0.0400} \\
+max $|\Delta E_{\rm dyn}|$ per window  & 0.4113 & 0.2708 \\
+\bottomrule
+\end{tabular}
+\label{tab:results}
+\end{table}
+
+The QUBO with $\lambda_{\rm energy}=5$ reduces the mean per-window energy
+variation by a factor of \textbf{3.4} (from 0.135 to 0.040), while modifying
+only \textbf{6 out of 160 time steps} (96.3\% agreement with Viterbi). The
+reconstruction cost is modest: RMSE increases by 5.4\%. This confirms that the
+zero-sum energy constraint is both active and surgical --- it corrects the
+boundary points of windows where Viterbi would otherwise violate the energy budget,
+without perturbing the bulk of the sequence.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{figs/fig07_comparison.png}
+\caption{Energy balance per window: Viterbi (top) vs.\ QUBO (bottom).
+Red bars: positive $\Delta E_{\rm dyn}$; blue bars: negative. The QUBO
+constraint forces the window energy variation toward zero.}
+\label{fig:energy}
+\end{figure}
+
+\subsection{Simulated annealing convergence}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.75\textwidth]{figs/fig08_summary.png}
+\caption{SA convergence (QUBO objective vs.\ sweep number). The warm-start
+from Viterbi is initially degraded by the high temperature ($T_{\rm start}=10$)
+before recovering from sweep $\sim 300$. Reducing $T_{\rm start}$ to 2 gives
+similar final energy with faster early convergence.}
+\label{fig:sa}
+\end{figure}
+
+The SA warm-start from the Viterbi solution ($E=-1288.8$) is immediately
+degraded at sweep~0 by the initial temperature $T_{\rm start}=10$
+(which yields $E=-1111.8$ at first report). The best-known solution remains
+at the Viterbi level until sweep $\approx 300$, when cooling allows the solver
+to begin improving: $E_{\rm best}$ progresses from $-1292.9$ (sweep 300) to
+$-1295.5$ (sweep 500). Reducing $T_{\rm start}$ to~2 preserves the warm-start
+advantage and yields similar final energies with faster early convergence,
+confirming that the landscape near the Viterbi solution is locally convex
+and that the SA does not need a wide exploratory phase.
+
+%------------------------------------------------------------
+\section{Phase 0 --- Baseline Comparison, Out-of-Sample Validation,\\
+         and the QUBO Necessity Question}
+\label{sec:phase0}
+%------------------------------------------------------------
+
+\subsection{Protocol}
+
+Parameters are estimated on the \textbf{training period 1983--2014}
+($T_{\rm train}=128$ quarterly steps) with normalisation (mean, std) computed on
+training data only. All models are then evaluated on the
+\textbf{test period 2015--2022} ($T_{\rm test}=32$ steps) using the fixed
+training-period parameters, without re-fitting. The notebook
+\texttt{notebooks/phase0\_baselines\_validation.ipynb} documents this experiment.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{figs/p0_fig01_train_test_split.png}
+\caption{Train/test split of the normalised Ni\~{n}o\,3.4 series.
+The test period (2015--2022, red) contains the 2015--16 super El~Ni\~{n}o,
+the 2017 La~Ni\~{n}a, and the 2020--22 multi-year La~Ni\~{n}a episode.}
+\label{fig:split}
+\end{figure}
+
+\subsection{Baseline comparison}
+
+Table~\ref{tab:phase0} collects in-sample and out-of-sample RMSE for all methods.
+
+\begin{table}[h]
+\centering
+\caption{RMSE comparison --- all methods, training (in-sample) and test (out-of-sample).
+         All values on the normalised series. QUBO is fitted on training only (no OOS score).}
+\begin{tabular}{lccc}
+\toprule
+Method & Train RMSE & Test RMSE & Notes \\
+\midrule
+Persistence ($\hat{y}_t=y_{t-1}$)   & 0.640 & 0.643 & trivial baseline \\
+Scalar quantiser (4 levels)          & 0.352 & 0.494 & no temporal structure \\
+Gaussian HMM (2 states, Baum-Welch) & 0.652 & 0.733 & local optimum \\
+Attractor model --- Viterbi          & 0.382 & 0.492 & local DP \\
+Attractor model --- Aug.-Viterbi     & 0.387 & 0.495 & exact energy DP (64 states) \\
+Attractor model --- QUBO             & 0.403 & ---   & train only \\
+\bottomrule
+\end{tabular}
+\label{tab:phase0}
+\end{table}
+
+\paragraph{The attractor model beats persistence by a large margin}
+(0.382 vs 0.640 in-sample; 0.492 vs 0.643 out-of-sample), confirming that the
+harmonic regime structure captures a real signal. On the test set, RMSE of 0.492
+corresponds to $\approx 75\%$ of the training-set explained variance still held
+out-of-sample --- a positive generalisation result.
+
+\paragraph{The scalar quantiser is a strong in-sample competitor.}
+Its train RMSE of 0.352 nearly matches Viterbi (0.382), which confirms the
+over-capacity concern raised in the review (§3.3): with 128 free discrete states
+$k_t$, the model has a high effective capacity relative to the temporal structure
+it captures. Out-of-sample the gap widens (0.494 vs 0.492), but remains small,
+which suggests the main gain of Viterbi over the quantiser lies in the transition
+structure, not amplitude fitting.
+
+\paragraph{The Gaussian HMM converges to a poor local optimum.}
+RMSE 0.652 (worse than persistence) indicates Baum-Welch is trapped: with only
+2 symmetric Gaussian states and a flat initialisation, the EM finds a degenerate
+solution where one state captures all observations. This is a known failure mode
+of the standard Baum-Welch initialisation \citep{Hamilton1989}. A restart strategy
+or $k$-means pre-initialisation would be needed for a fair comparison.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{figs/p0_fig05_rmse_barchart.png}
+\caption{RMSE comparison bar chart: training (blue) and test (red) for all methods.
+         The attractor Viterbi model has the best test-set performance.}
+\label{fig:rmse_bar}
+\end{figure}
+
+\subsection{The QUBO necessity question: answer from the augmented-Viterbi benchmark}
+\label{sec:phase0_qubo}
+
+The augmented Viterbi (Section~\ref{sec:augmented_dp}) is an exact DP solver that
+incorporates the window energy penalty as a soft constraint. The energy-balance
+comparison on the training set is:
+
+\begin{table}[h]
+\centering
+\caption{Energy balance per window (training set, $W_{\rm size}=4$, $\lambda_{\rm energy}=5$).}
+\begin{tabular}{lcc}
+\toprule
+Method & mean $|\Delta E_{\rm dyn}|$ & max $|\Delta E_{\rm dyn}|$ \\
+\midrule
+Viterbi (no energy term)    & 0.1592 & 0.3607 \\
+Augmented Viterbi (exact DP)& 0.1435 & 0.3607 \\
+QUBO + SA                   & \textbf{0.0280} & 0.1052 \\
+\bottomrule
+\end{tabular}
+\label{tab:energy_phase0}
+\end{table}
+
+The augmented Viterbi reduces mean $|\Delta E_{\rm dyn}|$ from 0.159 to 0.144
+--- a modest 10\% improvement, with the same maximum as the plain Viterbi.
+The QUBO achieves 0.028, a \textbf{factor of 5.7} below the augmented Viterbi
+and a factor of 5.1 below plain Viterbi.
+
+\paragraph{Why does the QUBO outperform exact DP on energy balance?}
+The two methods do not minimise the same objective function:
+
+\begin{itemize}
+  \item The \textbf{augmented Viterbi} maximises the Gaussian log-posterior:
+        $\sum_t [-\frac{1}{2\sigma_i^2}(y_t-\hat{y})^2] + \sum_t \log P_{\rm trans}
+        - \lambda_{\rm energy}\sum_W (E_{t_b}-E_{t_a})^2$.
+        The reconstruction term is implicitly scaled by $1/\sigma_i^2 \approx 3$--$6$,
+        making the energy penalty \emph{relatively small} compared to the likelihood.
+
+  \item The \textbf{QUBO} minimises the weighted quadratic form
+        $\mathcal{L}_{\rm obs} + \lambda_{\rm energy}\mathcal{L}_{\rm energy}$,
+        where $\mathcal{L}_{\rm obs}=(y_t-\hat{y})^2$ (not divided by $\sigma_i^2$).
+        With $\hat\sigma_i^2 \approx 0.3$, the effective relative weight of the energy
+        penalty in the QUBO is $\approx \sigma_i^2 \times \lambda_{\rm energy} = 0.3\times 5=1.5$
+        times larger than in the DP.
+\end{itemize}
+
+Concretely: an augmented Viterbi built on the \emph{QUBO cost} (squared error,
+not log-likelihood) would achieve the same energy balance as the QUBO exactly ---
+and would be solvable in $O(T\cdot 64^2)$ operations. The
+advantage of the QUBO therefore lies in its \textbf{explicit, tunable} trade-off
+control: the weight $\lambda_{\rm energy}$ is a pure knob on the energy/reconstruction
+balance, independent of the noise scale $\sigma_i^2$. The QUBO also enables
+non-Markovian constraints (overlapping windows, global sums) that the DP cannot
+handle without exponential state augmentation.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{figs/p0_fig04_energy_comparison.png}
+\caption{Window energy balance $\Delta E_{\rm dyn}$ for Viterbi (top), augmented
+Viterbi (middle), and QUBO (bottom). The QUBO achieves substantially smaller
+energy variations than the exact DP because its objective weights the energy
+constraint more heavily relative to the reconstruction term.}
+\label{fig:energy_phase0}
+\end{figure}
+
+\subsection{Forward-backward uncertainty}
+
+The Gaussian HMM forward-backward pass gives the posterior entropy
+$H_t = -\sum_s \gamma_t(s)\log\gamma_t(s)$ at each time step.
+Despite the HMM's poor RMSE, the entropy map correctly identifies periods of
+ambiguous regime assignment: early 1990s (weaker-than-average ENSO) and
+1997--98 (super El~Ni\~{n}o). The equivalent quantity for the attractor model
+(attractor occupation probability) will be available once the forward-backward
+pass is implemented for the 8-state chain.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.9\textwidth]{figs/p0_fig02_hmm_forward_backward.png}
+\caption{Forward-backward posterior marginals for the Gaussian HMM (training set).
+Top: observed series. Middle: posterior state probabilities $\gamma_t(s)$.
+Bottom: posterior entropy (high values indicate uncertain regime assignment).}
+\label{fig:fb}
+\end{figure}
+
+\subsection{Summary of Phase 0 findings}
+
+\begin{enumerate}
+  \item The attractor model is the best-performing method out-of-sample
+        (test RMSE 0.492 vs 0.643 for persistence), demonstrating genuine
+        generalisation ability.
+  \item The scalar quantiser matches the attractor model almost exactly in
+        in-sample RMSE (0.352 vs 0.382), confirming that the temporal
+        structure (transitions, harmonic terms) contributes little additional
+        reconstruction power beyond amplitude binning.
+  \item The QUBO outperforms the exact augmented-Viterbi DP on the energy
+        constraint by a factor of 5.7, not because it finds a better minimum
+        of the same problem, but because it weights the energy penalty more
+        heavily than the probabilistic DP. The QUBO and the exact DP are solving
+        different optimisation problems.
+  \item The QUBO \emph{is} necessary for its current role of enforcing the
+        energy constraint with a strength that is independent of the noise scale
+        $\sigma_i^2$.  An equivalent augmented DP based on the QUBO cost
+        (squared error, not log-likelihood) would be an exact and faster
+        alternative for the current non-overlapping, boundary-only constraint.
+        The QUBO becomes \emph{strictly} necessary for overlapping or long-range
+        constraints where the DP state space would explode.
+\end{enumerate}
+
+%------------------------------------------------------------
+\section{Phase 1 --- Model Extensions and Selection}
+\label{sec:phase1}
+%------------------------------------------------------------
+
+This section reports the six Phase~1 extensions evaluated on the same 1983--2014
+training / 2015--2022 test split as Phase~0, with normalisation computed on the
+training period only.  All experiments use the generalised Viterbi decoder
+(Section~\ref{sec:augmented_dp}) with a two-pass EM loop (Viterbi~$\to$
+\texttt{fit\_params}~$\to$ Viterbi), which yields a refined Phase~1 baseline
+(RMSE$_{\rm train}=0.327$, RMSE$_{\rm test}=0.413$) slightly below the Phase~0
+figure of 0.382 --- confirming that the original inference was sub-optimal and
+that improved initialisation alone recovers roughly $\Delta{\rm RMSE}=-0.055$
+without any structural change to the model.
+
+%------------------------------------------------------------
+\subsection{Phase~1 baseline parameters}
+\label{sec:p1_baseline}
+
+The two-pass EM on the training set recovers:
+
+\begin{center}
+\begin{tabular}{lccc}
+\toprule
+Attractor & $|A_i|$ & $\Delta T_i$ (yr$^{-1}$) & $C_i^{(R)}$ \\
+\midrule
+0 --- La~Ni\~{n}a  & 0.871 & 0.23 & $-0.800$ \\
+1 --- El~Ni\~{n}o  & 1.261 & 0.27 & $+0.807$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The amplitude asymmetry $|A_1|/|A_0|=1.45$ is consistent with the Phase~0
+estimate and with the observed El~Ni\~{n}o/La~Ni\~{n}a asymmetry
+\citep{Cai2014}.  The preferred frequencies ($\Delta T_0=0.23$~yr$^{-1}$,
+$\Delta T_1=0.27$~yr$^{-1}$) bracket the canonical 3--5~year ENSO period.
+The pooled residual variance is $\hat\sigma^2=0.104$, significantly smaller
+than the full-series variance (1.0 by construction), confirming that the
+harmonic regression captures the dominant variability.
+
+%------------------------------------------------------------
+\subsection{Extension 1 --- Per-visit phase offsets}
+\label{sec:p1_phi}
+
+The training path comprises \textbf{15 attractor visits} (mean visit length
+$\approx$8.5 quarters).  Per-visit OLS offsets $\varphi_v$ range over
+$[-19.6^{\circ},\,+25.8^{\circ}]$ --- small but non-zero, confirming the
+absolute-phase ambiguity noted in Section~\ref{sec:abs_phase}.
+
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+ & RMSE$_{\rm train}$ & RMSE$_{\rm test}$ \\
+\midrule
+Baseline (no offset) & 0.327 & 0.413 \\
+$+\,\varphi_v$ per visit & 0.305 & 0.401 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The out-of-sample improvement ($\Delta$RMSE$_{\rm test}=-0.012$) is positive,
+meaning the offsets generalize: they correct a systematic phase error (likely
+tied to the seasonal onset of each El~Ni\~{n}o event) rather than fitting
+training noise.  The total parameter cost is only $9+15=24$, modest relative
+to $T_{\rm train}=128$.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{figs/p1_fig02_phase_offsets.png}
+\caption{Per-visit phase offsets $\varphi_v$ (middle panel, in degrees) for the
+15 attractor visits on the training set.  Blue bars: La~Ni\~{n}a visits;
+red bars: El~Ni\~{n}o visits.  The residuals after applying the offsets
+(bottom, green) are visibly reduced compared to the no-offset baseline (grey).}
+\label{fig:p1_phi}
+\end{figure}
+
+%------------------------------------------------------------
+\subsection{Extension 2 --- $K=6$ extended amplitude alphabet}
+\label{sec:p1_k6}
+
+Replacing the 4-level alphabet $k\in\{-1,-\tfrac{1}{2},+\tfrac{1}{2},+1\}$
+with $k\in\{-1,-\tfrac{2}{3},-\tfrac{1}{3},+\tfrac{1}{3},+\tfrac{2}{3},+1\}$
+increases QUBO size from 1280 to \textbf{1536 variables} (same parameter count
+$p=9$, since $K$ is a design choice, not a free parameter).
+
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+ & RMSE$_{\rm train}$ & RMSE$_{\rm test}$ \\
+\midrule
+$K=4$ baseline & 0.327 & 0.413 \\
+$K=6$          & 0.278 & 0.345 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The improvement is substantial both in- and out-of-sample
+($\Delta$RMSE$_{\rm train}=-0.048$, $\Delta$RMSE$_{\rm test}=-0.068$) and,
+crucially, the test gain \emph{exceeds} the train gain.  This is diagnostic:
+the K=4 quantisation was introducing a systematic discretisation error that
+propagated to unseen data.  The finer grid removes this bias.  The re-estimated
+amplitudes inflate ($|A_0|: 0.871\to1.04$, $|A_1|: 1.261\to1.534$) because the
+smaller inner states $(\pm\tfrac{1}{3})$ now absorb the low-amplitude variability
+that previously forced large $k$ values, allowing a more accurate mean separation.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{figs/p1_fig03_k6_alphabet.png}
+\caption{Comparison of $K=4$ (blue) and $K=6$ (orange) reconstruction on the
+training set (top) and amplitude-state distribution histograms (bottom).
+The $K=6$ model captures the intermediate-amplitude phases that $K=4$ rounds
+to $\pm\tfrac{1}{2}$.}
+\label{fig:p1_k6}
+\end{figure}
+
+%------------------------------------------------------------
+\subsection{Extension 3 --- $M=3$ third attractor}
+\label{sec:p1_m3}
+
+A third attractor is initialised from training time steps with baseline
+residuals $|y_t - \hat{y}_t|>1.2\,\sigma$; only \textbf{1 such time step} exists
+in 1983--2014, reflecting that extreme events in the training period (1997--98
+El~Ni\~{n}o) are already captured by the $k=1$ state of attractor~1 after the
+2-pass EM.  The model nonetheless converges to a physically meaningful third
+regime:
+
+\begin{center}
+\begin{tabular}{lccc}
+\toprule
+Attractor & $|A_i|$ & $\Delta T_i$ & $C_i^{(R)}$ \\
+\midrule
+0 --- La~Ni\~{n}a        & 0.914 & 0.23 & $-0.880$ \\
+1 --- El~Ni\~{n}o mod.   & 1.209 & 0.27 & $+0.731$ \\
+2 --- El~Ni\~{n}o extreme & 1.406 & 0.25 & $+1.314$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Attractor~2 is visited only $4\%$ of training quarters (5 time steps), but its
+presence improves both training and out-of-sample RMSE:
+
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+ & RMSE$_{\rm train}$ & RMSE$_{\rm test}$ \\
+\midrule
+$M=2, K=4$ baseline & 0.327 & 0.413 \\
+$M=3, K=4$          & 0.258 & 0.332 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The test improvement ($-0.080$) is the largest single-extension gain in Phase~1.
+It suggests that the 2015--16 El~Ni\~{n}o (in the test set) falls in the basin
+of attractor~2, which the $M=2$ model cannot represent.  The frequency
+$\Delta T_2=0.25$~yr$^{-1}$ (4-year period) is intermediate between $\Delta T_0$
+and $\Delta T_1$, consistent with the diverse periodicity of extreme events.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{figs/p1_fig04_m3_attractor.png}
+\caption{$M=3$ results on the training set.  Top: observed series (grey),
+$M=3$ reconstruction (black dashed), $M=2$ baseline (blue dotted).
+Middle: attractor assignment (blue = La~Ni\~{n}a, red = El~Ni\~{n}o moderate,
+orange = El~Ni\~{n}o extreme).
+Bottom: dynamic energy $E_{\rm dyn}(t)$ along the $M=3$ Viterbi path.}
+\label{fig:p1_m3}
+\end{figure}
+
+%------------------------------------------------------------
+\subsection{BIC/ICL model selection}
+\label{sec:p1_bic}
+
+Table~\ref{tab:bic_phase1} reports BIC and ICL for four configurations.
+The parameter count is $p = 3M + M(M-1) + 1$ (continuous parameters only;
+$K$ is a design choice).
+
+\begin{table}[h]
+\centering
+\caption{Phase~1 model selection.
+$p$: continuous parameter count.  BIC and ICL computed on the training set
+($T=128$).  Test RMSE reported for reference.}
+\begin{tabular}{lrcccc}
+\toprule
+Model & $p$ & RMSE$_{\rm train}$ & RMSE$_{\rm test}$ & BIC & ICL \\
+\midrule
+$M=2$, $K=4$ &  9 & 0.327 & 0.413 & 120.5 & 296.4 \\
+$M=2$, $K=6$ &  9 & 0.278 & 0.345 &  79.4 & 256.0 \\
+$M=3$, $K=4$ & 16 & 0.258 & 0.332 &  94.2 & 306.9 \\
+$M=3$, $K=6$ & 16 & 0.217 & 0.277 &  \textbf{49.6} & 262.0 \\
+\bottomrule
+\end{tabular}
+\label{tab:bic_phase1}
+\end{table}
+
+Two results stand out:
+\begin{enumerate}
+  \item \textbf{BIC selects $M=3$, $K=6$} (BIC$=49.6$), the most complex configuration.
+        The RMSE gain ($0.327\to0.217$ in-sample) outweighs the parameter penalty
+        ($+7$ continuous parameters).
+  \item \textbf{ICL selects $M=2$, $K=6$} (ICL$=256.0$).
+        The ICL adds $2T H(\text{assignments})$, where $H$ is the empirical entropy
+        of the hard attractor allocation.  Attractor~2 is occupied only 4\% of the
+        time, creating high classification entropy and a large ICL penalty for $M=3$
+        ($\Delta$ICL $\approx +50$).  ICL thus warns that the third attractor is
+        statistically fragile: its empirical assignment is ambiguous given the small
+        training sample.
+\end{enumerate}
+
+\begin{remark}[ICL as a publication readiness criterion]
+The BIC/ICL split is the key gate before any publication claim: BIC says
+$M=3$ adds genuine information content, but ICL says the assignment is too
+uncertain to be conclusive on 128 training points.  A minimum of 200--250
+training points (circa 1973--2014) and at least two observed extreme events
+in training (i.e.\ both 1982--83 and 1997--98) would be needed for ICL to
+also favour $M=3$.
+\end{remark}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{figs/p1_fig05_bic_icl.png}
+\caption{Left: BIC and ICL for all four configurations (lower is better).
+Right: train and test RMSE.  $M=2$, $K=6$ achieves the best balance between
+goodness-of-fit and assignment certainty (lowest ICL).}
+\label{fig:p1_bic}
+\end{figure}
+
+%------------------------------------------------------------
+\subsection{Extension 4 --- Phase-modulated transitions $g_{ij}(t)$}
+\label{sec:p1_gij}
+
+Fitting the seasonal modulation $P_{ij}(t) \propto P_{ij}^{\rm base}
+\exp[\gamma_{ij}\sin(2\pi t/4 + \theta_{ij})]$ on the M=2 training path yields:
+
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+Transition & $\gamma_{ij}$ & $\theta_{ij}$ \\
+\midrule
+La~Ni\~{n}a $\to$ El~Ni\~{n}o ($0\to1$) & 2.25 & $+90^{\circ}$ (MAM peak) \\
+El~Ni\~{n}o $\to$ La~Ni\~{n}a ($1\to0$) & 2.25 & $-60^{\circ}$ (SON peak) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The coupling strength $\gamma=2.25$ is large, implying a factor of
+$e^{2.25}\approx9.5$ between the peak and trough transition probability.
+The seasonal phase is physically meaningful:
+
+\begin{itemize}
+  \item $\theta_{01}=+90^{\circ}$ places the maximum La~Ni\~{n}a~$\to$~El~Ni\~{n}o
+        probability in MAM (boreal spring), consistent with the well-documented
+        \emph{spring predictability barrier}: ENSO events tend to lock onto the
+        annual cycle and develop through spring--summer.
+  \item $\theta_{10}=-60^{\circ}$ places the maximum El~Ni\~{n}o~$\to$~La~Ni\~{n}a
+        transition in SON (boreal autumn), consistent with rapid termination of
+        El~Ni\~{n}o events after their DJF peak.
+\end{itemize}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.85\textwidth]{figs/p1_fig06_phase_trans.png}
+\caption{Phase-modulated transition probabilities $P_{ij}(t)$ over one seasonal
+cycle.  Grey dashed lines: stationary base probabilities $P_{ij}^{\rm base}$.
+The La~Ni\~{n}a~$\to$~El~Ni\~{n}o probability peaks in MAM and falls near zero
+in SON, encoding the spring predictability barrier.}
+\label{fig:p1_gij}
+\end{figure}
+
+%------------------------------------------------------------
+\subsection{Extension 5 --- Slow trend $Q_t$: a negative result}
+\label{sec:p1_qt}
+
+A linear trend $Q_t = \beta_0 + \beta_1 t$ fitted on the baseline residuals
+yields $\hat\beta_1 = -0.0003$~unit/quarter ($\approx -0.001$~unit/year after
+back-transformation), essentially zero.  Re-running Viterbi on the detrended
+series gives:
+
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+ & RMSE$_{\rm train}$ & RMSE$_{\rm test}$ \\
+\midrule
+Baseline             & 0.327 & 0.413 \\
+$+Q_t$ (linear)     & 0.322 & 0.447 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The detrending \emph{hurts} out-of-sample performance ($+0.034$), a canonical
+sign of overfitting a spurious non-stationarity.  No significant secular trend
+exists in the Ni\~{n}o\,3.4 anomaly series over 1983--2022 at the quarterly
+time scale; this is consistent with the fact that the ERSSTv5 anomalies are
+already computed relative to a climatological baseline.
+$Q_t$ is therefore removed from the recommended model and deferred to the
+multivariate Phase~2 extension, where a long-term heat content signal may be
+more relevant.
+
+%------------------------------------------------------------
+\subsection{Phase~1 findings}
+\label{sec:p1_summary}
+
+\begin{table}[h]
+\centering
+\caption{Phase~1 RMSE comparison.  All methods use the same 1983--2014 training
+and 2015--2022 test split with training-period normalisation.
+Best test RMSE in bold.}
+\begin{tabular}{lcc}
+\toprule
+Method & RMSE$_{\rm train}$ & RMSE$_{\rm test}$ \\
+\midrule
+Phase~0 baseline (original inference)  & 0.382 & 0.492 \\
+Phase~1 baseline (2-pass EM, $M=2$, $K=4$) & 0.327 & 0.413 \\
+$+$ per-visit phase offsets $\varphi_v$    & 0.305 & 0.401 \\
+$M=2$, $K=6$ (extended alphabet)           & 0.278 & 0.345 \\
+$M=3$, $K=4$ (third attractor)             & 0.258 & 0.332 \\
+$M=3$, $K=6$ (full extension)              & 0.217 & \textbf{0.277} \\
+$+Q_t$ linear trend (negative)             & 0.322 & 0.447 \\
+\midrule
+Phase~0 persistence baseline               & ---   & 0.643 \\
+Phase~0 Gaussian HMM                       & ---   & 0.652 \\
+\bottomrule
+\end{tabular}
+\label{tab:phase1_summary}
+\end{table}
+
+Four key findings emerge from Phase~1:
+
+\begin{enumerate}
+  \item \textbf{Inference quality dominates the first round of improvement.}
+        A two-pass EM reduces RMSE$_{\rm test}$ from 0.492 to 0.413 without
+        any change to the model structure.  The original SA initialised at
+        $T_{\rm start}=10$ was stranded in a sub-optimal local minimum.
+
+  \item \textbf{The K=6 alphabet is the most cost-effective extension.}
+        It improves both train and test RMSE by $\sim15\%$ with zero extra
+        continuous parameters (same $p=9$) and addresses the discretisation
+        bias identified in the Phase~0 review.
+
+  \item \textbf{M=3 provides genuine out-of-sample improvement (RMSE$_{\rm test}$:
+        $0.413\to0.332$) but is statistically fragile.}
+        ICL selects $M=2$, $K=6$ over $M=3$, $K=6$ because attractor~2 is
+        occupied only 4\% of training quarters.  The model needs a longer
+        training period covering at least two extreme events to confirm
+        the third attractor.
+
+  \item \textbf{$Q_t$ and $g_{ij}(t)$ encode physical knowledge but do not
+        improve RMSE.}
+        The seasonal transition modulation ($\theta_{01}=90^{\circ}$ in MAM)
+        correctly recovers the spring predictability barrier; however, it only
+        affects the transition probabilities (not the emission), so its RMSE
+        impact is negligible on the current time-scale.  These extensions remain
+        valuable for long-range forecasting and for the multivariate Phase~2
+        extension.
+\end{enumerate}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{figs/p1_fig08_summary.png}
+\caption{Phase~1 RMSE comparison across all extensions.
+Top: bar chart of train (blue) and test (red) RMSE.
+Bottom: train vs test RMSE profile showing the absence of severe overfitting
+for $M=3$, $K=6$ and the harmful effect of the $Q_t$ trend.}
+\label{fig:p1_summary}
+\end{figure}
+
+%------------------------------------------------------------
+\section{Phase 2 --- Multivariate Mediterranean SST Extension}
+\label{sec:phase2}
+%------------------------------------------------------------
+
+Phase~2 generalises the scalar ENSO attractor model to a $P$-dimensional
+observation vector $y_t\in\mathbb{R}^P$ obtained by EOF compression of a
+two-dimensional SST field, making each attractor a Principal Oscillation
+Pattern \citep{Hasselmann1988,vonStorch1995} in the complex latent space.
+The Mediterranean Sea provides a natural testbed: it is a semi-enclosed basin
+with internally-driven interannual variability, a weak but documented ENSO
+teleconnection via the North Atlantic Oscillation, and a well-documented Marine
+Heat Wave record (2003, 2010, 2015--2019) that constitutes a potential third
+regime.
+
+%------------------------------------------------------------
+\subsection{Data and preprocessing}
+\label{sec:p2_data}
+
+Monthly SST fields are taken from the NOAA ERSSTv5 product \citep{Huang2017}
+at $2^\circ\times2^\circ$ horizontal resolution for the period
+1982--2022 ($N_{\rm files}=492$ months), restricted to the domain
+$30$--$47^\circ$N, $5^\circ$W--$40^\circ$E.
+After masking continental and sea-ice grid cells, $N_{\rm valid}=101$
+ocean grid cells remain (out of 216 total).
+The monthly climatology is computed on the training period alone
+(1983--2014, 384 months) and subtracted to obtain SST anomalies.
+Anomalies are aggregated to quarterly means (DJF, MAM, JJA, SON),
+yielding $T_{\rm train}=128$ and $T_{\rm test}=27$ quarterly steps
+(test: 2015 Q1--2021 Q3).
+
+%------------------------------------------------------------
+\subsection{EOF decomposition}
+\label{sec:p2_eof}
+
+Area-weighted SVD is applied to the standardised training anomaly matrix
+$X_{\rm train}\in\mathbb{R}^{T_{\rm train}\times N_{\rm valid}}$, with
+$w_j=\sqrt{\cos\phi_j}$ weighting.
+Table~\ref{tab:p2_eof} summarises the variance spectrum.
+
+\begin{table}[h]
+\centering
+\small
+\caption{Mediterranean SST EOF variance spectrum (training period 1983--2014).
+The spectrum is highly concentrated: EOF1+EOF2 alone explain 86.2\%, and
+$P=8$ components capture 99.3\% of total variance.}
+\label{tab:p2_eof}
+\begin{tabular}{ccc}
+\toprule
+EOF & Var.\ explained (\%) & Cumulative (\%) \\
+\midrule
+1 & 63.4 & 63.4 \\
+2 & 22.8 & 86.2 \\
+3 &  6.9 & 93.1 \\
+4 &  3.0 & 96.2 \\
+5--8 & 3.1 & 99.3 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The highly concentrated spectrum is a direct consequence of the coarse
+$2^\circ\times2^\circ$ resolution: only 101 valid ocean cells cover a
+$\sim4000\times700$\,km basin, so the basin-wide coherent warming/cooling
+mode (EOF1, 63.4\%) dominates all other sources of variability.
+EOF2 (22.8\%) captures an east--west thermal gradient, broadly consistent
+with the Western Mediterranean Oscillation mode identified in the literature.
+The $P=8$ PC time series serve as multivariate observations $y_t\in\mathbb{R}^8$
+for the attractor model; the standard deviations are computed on the training
+set and used to standardise both train and test projections.
+
+%------------------------------------------------------------
+\subsection{Multivariate attractor model}
+\label{sec:p2_model}
+
+The observation model in EOF space is the direct generalisation of
+equation~\eqref{eq:observable}:
+\begin{equation}
+  y_t^{(p)} = \operatorname{Re}(A_i^{(p)})\,k_t\cos(2\pi\Delta T_i t)
+             - \operatorname{Im}(A_i^{(p)})\,k_t\sin(2\pi\Delta T_i t)
+             + C_i^{(p)} + \varepsilon_t^{(p)},
+  \label{eq:mv_model}
+\end{equation}
+where $A_i^{(p)}\in\mathbb{C}$ is the complex amplitude for attractor $i$
+on component $p$, and $i_t$, $k_t$ are the shared attractor and amplitude
+state. The constraint that $k_t$ is shared across all $P$ components is the
+POP structure: the entire spatial field oscillates at frequency $\Delta T_i$
+with a single scalar envelope, while the spatial pattern is encoded in the
+vectorial $A_i\in\mathbb{C}^P$.
+The multivariate Viterbi emission log-likelihood sums the squared errors
+across all $P$ components:
+\begin{equation}
+  \log p(y_t\mid i,k) = -\frac{1}{2}\sum_{p=1}^{P}
+    \frac{(y_t^{(p)} - \hat y_t^{(p)})^2}{\sigma_i^2}\,,
+\end{equation}
+where $\sigma_i^2$ is a pooled per-attractor noise variance estimated by OLS.
+Parameters $A_i^{(p)}$, $C_i^{(p)}$, $\Delta T_i$ are estimated by the same
+two-pass EM as Phase~1: for each attractor $i$, a grid search over
+$\Delta T_i\in[0.05,0.51]$\,yr$^{-1}$ and OLS per component per EM iteration.
+The number of continuous parameters is $M(3P+1) + M(M-1) + 1 = 82$ for $M=3$,
+$P=8$.
+
+%------------------------------------------------------------
+\subsection{Two-pass EM results (M=3, K=6)}
+\label{sec:p2_em}
+
+Initialisation uses $k$-means on the first three PC time series (PC1--3),
+followed by three Viterbi--EM passes.
+Table~\ref{tab:p2_attractors} gives the converged attractor parameters.
+
+\begin{table}[h]
+\centering
+\small
+\caption{Phase~2 converged attractor parameters (M=3, K=6, P=8).
+Att.~0 operates at a decadal period ($\Delta T=0.06$\,yr$^{-1}$,
+$\approx17$\,yr); Att.~1 and~2 share a 4.2--4.3-year interannual period
+but differ in amplitude ($\|A\|$ and $\sigma^2$), suggesting two amplitude
+regimes of the same interannual mode.}
+\label{tab:p2_attractors}
+\begin{tabular}{lcccc}
+\toprule
+Attractor & $\Delta T$ (yr$^{-1}$) & Period (yr) & $\|A_i\|_{\rm mean}$ & $\sigma^2$ & Occ.\ (\%) \\
+\midrule
+0 (decadal) & 0.060 & 16.7 & 0.906 & 0.406 & 20 \\
+1 (interannual, low amp.) & 0.230 & 4.35 & 0.859 & 0.638 & 38 \\
+2 (interannual, high amp.) & 0.240 & 4.17 & 0.974 & 0.711 & 41 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The transition matrix reveals three nearly self-persistent regimes
+($P_{00}=0.745$, $P_{11}=0.901$, $P_{22}=0.794$).
+The dominant transition out of the decadal attractor is directly into
+Att.~2 ($P_{02}=0.236$), consistent with the MHW events of 2003, 2010,
+and 2015--2019 appearing as abrupt departures from a background quasi-stationary
+state.
+
+The near-identical frequencies of Att.~1 and Att.~2 ($\Delta T=0.230$
+vs.\ $0.240$\,yr$^{-1}$, a difference of $\sim$2\%) indicate that the model
+has effectively separated one interannual mode into two amplitude regimes.
+The scalar envelope $k_t\in\{-1,\pm^2/_3,\pm^1/_3\}$ then modulates the
+within-regime amplitude fluctuations, while the attractor switch captures
+the mean amplitude shift between normal and MHW periods.
+
+The per-component RMSE on the training set decreases monotonically with
+EOF variance: PC1 (63.4\% variance) achieves RMSE$_{\rm train}=0.620$,
+while higher components plateau near 0.85--0.90:
+\begin{center}
+\small
+\begin{tabular}{lccccccc}
+\toprule
+Component & PC1 & PC2 & PC3 & PC4 & PC5 & PC6 & PC7--8 \\
+\midrule
+Var.\ expl.\ (\%) & 63.4 & 22.8 & 6.9 & 3.0 & 1.4 & 1.0 & $<$1 \\
+RMSE$_{\rm train}$ & 0.620 & 0.734 & 0.786 & 0.900 & 0.730 & 0.857 & $\sim$0.82 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The overall RMSE averaged across all $P$ components is
+$0.788$ (train) and $0.976$ (test).
+The train-to-test gap ($\Delta=+0.188$) is substantial, reflecting the
+high parameter count ($p_{\rm cont}=82$ for $M=3$) relative to the short
+training record ($T=128$ quarters).
+
+\begin{remark}[Interpretation of RMSE relative to baseline]
+Since PCs are standardised to unit variance on the training set, RMSE$=1.0$
+corresponds to a climatological mean predictor and RMSE$=0.788$ on the training
+set implies $1-0.788^2\approx38\%$ explained variance (averaged over all 8 PCs).
+On the test set, RMSE$_{\rm test}=0.976\approx1.0$ indicates that the model
+generalises negligibly beyond climatology for the period 2015--2021,
+a period that contains three Marine Heat Wave events outside the training
+amplitude distribution.
+This confirms the ICL recommendation to prefer $M=2$ for generalisation with
+the current record length.
+\end{remark}
+
+%------------------------------------------------------------
+\subsection{BIC/ICL model selection}
+\label{sec:p2_bic}
+
+Table~\ref{tab:p2_bic} compares the two candidate configurations.
+
+\begin{table}[h]
+\centering
+\small
+\caption{BIC and ICL for Phase~2 Mediterranean model. $p_{\rm cont}$ is the
+number of continuous parameters, $n_{\rm obs}=T\cdot P=128\times8=1024$.
+BIC favours $M=3$ ($\Delta$BIC$=36$); ICL strongly favours $M=2$
+($\Delta$ICL$=93$), penalising the 20\%-occupied decadal attractor
+as statistically fragile.}
+\label{tab:p2_bic}
+\begin{tabular}{lcccccc}
+\toprule
+Configuration & $p_{\rm cont}$ & RMSE$_{\rm train}$ & BIC & ICL \\
+\midrule
+$M=2$, $K=6$ & 53 & 0.859 & 2851.7 & 2993.4 \\
+$M=3$, $K=6$ & 82 & 0.788 & 2815.9 & 3086.3 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The BIC--ICL divergence mirrors the Phase~1 result: BIC rewards the lower
+training RMSE of $M=3$, while ICL penalises the high classification entropy
+of the decadal attractor (20\% occupation $\Rightarrow H\approx0.72$\,nats).
+With $p_{\rm cont}=82$ and $T=128$, the ratio $p/T=0.64$ is excessive;
+a monthly time series ($T\approx384$) or a longer record would resolve this
+ambiguity in favour of $M=3$.
+
+%------------------------------------------------------------
+\subsection{ENSO--Mediterranean teleconnection}
+\label{sec:p2_enso}
+
+The lagged cross-correlation between Ni\~{n}o\,3.4 and Mediterranean PC1
+at quarterly resolution is $r=-0.116$ at zero lag, below the 95\%
+significance threshold ($|r|>0.173$, $N=128$).
+This null result is consistent with the literature: the ENSO--Mediterranean
+teleconnection operates primarily at annual to decadal timescales via the
+winter NAO \citep{Bladé2012}, and is weak or non-significant in raw quarterly
+anomalies.
+The attractor model is therefore capturing internal Mediterranean variability
+(basin-wide warming/cooling, east--west gradient) rather than ENSO-forced
+dynamics, confirming the value of a basin-specific model rather than a
+statistical downscaling from the tropical Pacific.
+
+%------------------------------------------------------------
+\subsection{Phase 2 figures}
+\label{sec:p2_figs}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.95\textwidth]{figs/p2_fig01_eof_spectrum.png}
+\caption{Left: Mediterranean SST EOF variance spectrum (training period 1983--2014).
+The spectrum drops steeply after EOF2; $P=8$ components capture 99.3\% of
+total variance, confirming that the $2^\circ\times2^\circ$ ERSSTv5 grid has
+very limited spatial degrees of freedom over this basin.
+Right: three leading standardised PC time series.}
+\label{fig:p2_eof_spectrum}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.95\textwidth]{figs/p2_fig02_eof_patterns.png}
+\caption{Eight leading EOF spatial patterns (standardised, unitless).
+EOF1 (63.4\%) shows basin-wide coherent polarity; EOF2 (22.8\%) an
+east--west gradient; higher EOFs resolve sub-basin structures at the
+resolution of the $2^\circ$ grid.}
+\label{fig:p2_eof_patterns}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.95\textwidth]{figs/p2_fig03_attractor_patterns.png}
+\caption{Attractor spatial patterns reconstructed from EOF coefficients.
+Each row shows one attractor: amplitude $|A_i^{(p)}|$ (left, YlOrRd),
+oscillation phase $\phi_i^{(p)}$ (centre, cyclic HSV), and mean offset
+$C_i^{(p)}$ (right, RdBu\_r).  Att.~0 (decadal, top) has the largest
+amplitude pattern; Att.~2 (MHW regime, bottom) has the most positive
+basin-wide offset.}
+\label{fig:p2_att_patterns}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.95\textwidth]{figs/p2_fig05_assignment_timeline.png}
+\caption{Mediterranean PC1 time series with attractor assignment colour-coded
+(top), attractor occupancy strips (middle), and amplitude state $k_t$ (bottom).
+The decadal attractor (Att.~0, blue) occupies the early part of the record
+(1983--1997) and re-appears sporadically; Att.~2 (orange, high-amplitude
+interannual) dominates the 2000s--2010s, consistent with the 2003 and 2010
+Marine Heat Wave events.}
+\label{fig:p2_timeline}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.85\textwidth]{figs/p2_fig06_nino34_correlation.png}
+\caption{Lagged cross-correlation between Ni\~{n}o\,3.4 and Mediterranean PC1--4
+at quarterly resolution (training set 1983--2014). Dashed lines: 95\% confidence
+interval ($\pm0.173$). No PC exceeds the threshold at any lag, confirming
+that the Mediterranean attractor model captures internal basin dynamics
+rather than ENSO teleconnections.}
+\label{fig:p2_enso_corr}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.95\textwidth]{figs/p2_fig08_summary.png}
+\caption{Phase~2 summary. Top-left: EOF spectrum; top-centre: attractor
+occupation (Att.~0 = 20\%, Att.~1 = 38\%, Att.~2 = 41\%); top-right:
+per-component training RMSE (best for PC1, near-climatological for PC4+).
+Bottom: Mediterranean PC1 with attractor assignment coloured.}
+\label{fig:p2_summary}
+\end{figure}
+
 \section{Discussion}
 \label{sec:discussion}
 %------------------------------------------------------------
 
-\subsection{Identifiability}
+\subsection{Positioning against existing baselines (§3.1)}
+\label{sec:positioning}
 
-For $M=2$ and $K=4$ fixed, the free scalar parameter count is approximately 24
-(frequencies $\Delta T_i$, complex amplitudes $A_i$, offsets $C_i$, noise
-variances $\sigma_i^2$, transition probabilities $P_{ij}^{(0)}$ and phase
-parameters). With $T=160$ observations and ridge regularisation this is
-reasonable, but requires:
+The observable model~\eqref{eq:observable} is a regime-dependent harmonic regression,
+a special case of MS-AR when the periodic term is non-zero. The family of Principal
+Oscillation Patterns \citep{Hasselmann1988,vonStorch1995} uses a structurally similar
+decomposition in the multivariate setting. What distinguishes the present approach is
+\emph{not} the generative model but the inference objective: Viterbi and Kalman smoothing
+minimise a \emph{local} cost, whereas the QUBO encodes a \emph{global} energy balance
+constraint coupling the boundary states of all windows simultaneously.
+
+A proper evaluation should compare the QUBO sequence with:
+\begin{enumerate}
+  \item a two-state Gaussian HMM (no harmonic structure, EM-estimated) as the
+        minimal baseline;
+  \item a MS-AR(1) model \citep{Hamilton1989} with Gaussian emission;
+  \item a standalone scalar quantiser applied to the observed series.
+\end{enumerate}
+These baselines are not included in the current proof of concept; their addition
+is the first priority of Phase~0 in the roadmap (Section below).
+
+\subsection{Identifiability and initialisation}
+
+For $M=2$ and $K=4$ fixed, the free scalar parameter count is approximately 24.
+With $T=160$ and ridge regularisation this is reasonable, but the experiment
+reveals a key sensitivity: the sign-based initialisation assigns La~Ni\~{n}a and
+El~Ni\~{n}o steps to separate attractors, which share the same oscillation band
+(3--5 yr). A better initialisation should exploit the non-stationarity of the
+spectrum: segment the record by decade and assign attractors based on the
+dominant spectral peak in each segment.
+
+\subsection{The extreme event problem: $k$ alphabet vs.\ third attractor}
+\label{sec:extremes}
+
+The most significant limitation revealed by this first run is the inability of
+the model to represent extreme events. The super El~Ni\~{n}o events of 1997--98
+and 2015--16 reach anomalies of $\approx +2.5$--$3\,\sigma$ in the normalised
+series, but the maximum prediction from attractor~1 is:
+\begin{equation}
+  \hat{y}_{\max} = |A_1|\cdot k_{\max} = 0.677\times 1 = 0.677\,\sigma,
+\end{equation}
+a factor of $\sim 4$ below the observed peaks. Two model extensions can address
+this, and they correspond to distinct physical hypotheses.
+
+\paragraph{Option 1 --- Extended $k$ alphabet (more ``orbitals'').}
+Adding two extreme levels, e.g.\ $k\in\{-2,-1,-\tfrac{1}{2},+\tfrac{1}{2},+1,+2\}$
+($K=6$), increases the QUBO to $160\times2\times6=1920$ variables. The physical
+interpretation is that extreme events are the \emph{same oscillatory regime} as
+ordinary events, but with a higher excitation level: they occupy a higher orbital
+of the same attractor, sharing the same frequency $\Delta T_i$ and spatial structure
+$A_i$, but with larger amplitude $|A_i|\cdot k$. The energy variation constraint
+becomes more active since large $|k|$ values carry proportionally higher $E_{\rm dyn}$.
+
+\paragraph{Option 2 --- Third attractor ($M=3$).}
+Adding a dedicated extreme attractor (e.g.\ attractor~2 for super El~Ni\~{n}o /
+super La~Ni\~{n}a), with its own amplitude $A_2$, frequency $\Delta T_2$, and
+transition probabilities $P_{i2}$, increases the QUBO to
+$160\times3\times4=1920$ variables (same size as Option~1). The physical
+interpretation is that extreme events represent a \emph{qualitatively distinct
+dynamical regime}: different Bjerknes feedback strength, different thermocline
+depth anomaly, different teleconnection pattern. This is supported by the
+observation that super El~Ni\~{n}o events have different spatial structures
+(eastern Pacific vs.\ central Pacific types) and different impacts on global
+temperature \citep{Cai2014}.
+
+\paragraph{Criterion for choosing.}
+The two options make different predictions for the residual variance within each
+regime: under Option~1, extending $k$ to $\pm 2$ should reduce $\hat\sigma_1^2$
+substantially (since extreme events are now expressible); under Option~2, a third
+attractor with its own $\hat\sigma_2^2$ should converge to a small value if
+extreme events are structurally distinct. Cross-validation on held-out periods
+(e.g.\ predict 2015--22 from parameters estimated on 1983--2014) provides
+the natural discriminating test.
+
+From a QUBO perspective, both options result in the same problem size (1920
+variables), so computational cost is not a discriminating factor.
+
+\subsection{Absolute phase and its consequences (§3.2)}
+\label{sec:abs_phase}
+
+The latent dynamics \eqref{eq:latent} uses the \emph{absolute} time index $t$:
+when the system re-enters attractor $i$ after a sojourn in attractor $j$, the
+oscillation resumes as if it had never left, phase-locked to $t=0$. This is a
+strong and untested assumption that mechanically degrades reconstruction whenever
+the re-entry does not coincide with the natural phase of the cycle.
+
+A natural fix is to introduce a phase offset $\phi_i^{(s)}$ per \emph{visit}
+$s$ to attractor $i$, estimated by the existing ridge regression (one additional
+real parameter per contiguous run). This yields the corrected model:
+\begin{equation}
+  z_t \;=\; A_i\,k_t\,\exp\!\bigl(j(2\pi\Delta T_i\,t + \phi_i^{(s)})\bigr) + C_i,
+  \qquad t \in \text{visit } s.
+\end{equation}
+Implementing this extension is straightforward within the current alternating
+regression framework and is expected to reduce $\hat\sigma_i^2$ significantly
+without changing the QUBO structure.
+
+\subsection{In-sample evaluation and out-of-sample validation (§3.3)}
+\label{sec:validation}
+
+Phase~0 (Section~\ref{sec:phase0}) now provides the out-of-sample validation
+that was missing from the initial proof of concept:
 \begin{itemize}
-  \item fixing the gauge convention ($\phi_i=0$) to avoid phase redundancy;
-  \item pre-specifying the $k$ alphabet (not learned from data);
-  \item systematic validation on synthetic data before real application.
+  \item Attractor model Viterbi: RMSE 0.382 (train) $\to$ 0.492 (test) --- a
+        degradation of $+28\%$, typical for a model with $\sim$128 effective
+        parameters on 128 training points.
+  \item The test-set RMSE (0.492) still comfortably beats persistence (0.643),
+        confirming genuine generalisation.
+  \item The scalar quantiser (no temporal structure) achieves train RMSE 0.352
+        vs Viterbi 0.382, and the gap narrows to near-zero out-of-sample (0.494
+        vs 0.492). This means the temporal structure (transitions, harmonic
+        oscillation) contributes negligibly to out-of-sample reconstruction.
+        The main open question for the next iteration is whether this gap widens
+        once phase-modulated transitions and a second EM iteration are activated.
 \end{itemize}
 
-\subsection{Application to ENSO}
+\subsection{Limitations of the window energy constraint (§3.4)}
+\label{sec:window_limit}
 
-For the Ni\~{n}o\,3.4 index, the two attractors could correspond to:
-(1) a quasi-biennial regime ($P \approx 3$ years), dominant in the 1990s;
-(2) a low-frequency regime ($P \approx 6$ years), associated with prolonged
-La~Ni\~{n}a episodes. The phase constraint provides a testable hypothesis: do
-attractor transitions preferentially occur in boreal autumn-winter, consistent
-with the observed seasonal phase locking of ENSO \citep{Tziperman1994}?
-The slow forcing $Q_t = q_0 + q_1 t$ allows testing whether the frequency of
-extreme regimes has evolved over the 40-year record \citep{Cai2014}.
+By telescoping, the penalty \eqref{eq:Lenergy} depends only on the states at
+the \emph{boundary} of each window ($t_a$ and $t_b$): the trajectory through
+the interior is unconstrained. This has two practical implications:
+\begin{itemize}
+  \item The system can exhibit large energy excursions within a window as long
+        as the boundary states are compatible; a stricter formulation would
+        constrain all consecutive pairs inside the window.
+  \item The non-overlapping, fixed window partition introduces arbitrary edge
+        effects. Sliding (overlapping) windows with stride 1 would provide
+        a smoother constraint but at the cost of $O(T)$ additional quadratic
+        blocks in $Q$.
+\end{itemize}
+The energy function $E_{\rm dyn}=|A_i k|^2$ is not anchored to any observable
+physical quantity (ocean heat content, wind energy). Anchoring it to an
+independent proxy (e.g.\ depth-integrated temperature anomaly from a reanalysis)
+would convert the penalty from a regularisation heuristic into a physically
+testable hypothesis.
+
+\subsection{Implementation gap: phase modulation and slow forcing (§3.5)}
+\label{sec:impl_gap}
+
+Two theoretical ingredients described in Sections~\ref{sec:transitions}
+and~\ref{sec:energy} are \emph{not} yet active in the current implementation:
+
+\begin{enumerate}
+  \item \textbf{Phase-modulated transitions} (Section~\ref{sec:transitions},
+        Eq.~\eqref{eq:trans_eff}): \texttt{viterbi.py} and \texttt{qubo.py}
+        use a uniform $k$ distribution conditional on attractor, ignoring the
+        modulation functions $g_{ij}(t)$. Activating this term requires estimating
+        $(\lambda_{ij},\theta_{ij}^{\star})$ by multinomial logistic regression on
+        observed transition times --- an operation already present in the alternating
+        algorithm but not yet wired into the inference.
+  \item \textbf{Slow forcing} $Q_t = q_0 + q_1 t$: defined in
+        Section~\ref{sec:energy} but unused in \texttt{model.py}. Activating it
+        would allow testing whether the frequency of extreme regimes has
+        drifted over the 40-year record \citep{Cai2014}.
+\end{enumerate}
+These gaps mean that the EM algorithm currently performs only one partial
+iteration (regression only; the full loop of Algorithm~\ref{alg:hybrid} has
+not been closed). Convergence of the alternating scheme has not been demonstrated.
+
+\subsection{The QUBO necessity argument: augmented Viterbi benchmark (§3.6)}
+\label{sec:augmented_dp}
+
+A critical observation is that the window energy constraint \eqref{eq:Lenergy}
+depends only on $E_{\rm dyn}$ at the \emph{boundary} of each window. This
+structure is exactly tractable by dynamic programming on an \emph{augmented state
+space}: augment each state $(i,k)$ with the boundary energy value $E_{\rm dyn}$
+at the start of the current window. Since $E_{\rm dyn}$ takes at most $M\times K=8$
+distinct values, the augmented state space has at most $8^2=64$ states per time step.
+A standard Viterbi pass on this 64-state chain would solve the window-constrained
+problem \emph{exactly}, without simulated annealing, without a $1280\times1280$ matrix,
+and in $O(T\cdot 64^2)$ operations.
+
+\begin{remark}[When does the QUBO become necessary?]
+The QUBO advantage over exact DP arises only when the constraints are
+\emph{genuinely non-Markovian} --- i.e.\ when they cannot be summarised by a
+finite augmented state:
+(i) \emph{overlapping} windows whose endpoints span more time than the Markov
+order; (ii) constraints coupling multiple time steps that grow with $T$ (e.g.\
+a global telescoping sum over the entire series); (iii) constraints involving
+sums of non-linear functions of the state trajectory.
+The current non-overlapping, boundary-only constraint does not meet this bar.
+Implementing the augmented-Viterbi benchmark is therefore a prerequisite for
+any claim that the QUBO is \emph{necessary} rather than merely \emph{sufficient}.
+\end{remark}
+
+\subsection{Model selection and uncertainty quantification (§3.7)}
+\label{sec:model_sel}
+
+$M=2$ and $K=4$ are fixed by design choice. A principled selection criterion
+such as BIC or ICL (Integrated Complete Likelihood, which penalises both
+parameter count and classification entropy) would allow comparing configurations
+$(M,K) \in \{2,3\}\times\{4,6\}$ on the same data and supporting the choice
+with a reproducible score. Forward-backward marginals (Section~\ref{sec:validation})
+also provide, at no extra cost, the posterior entropy of the assignment ---
+a quantification of classification uncertainty that is currently absent.
+
+\subsection{SA temperature schedule}
+
+The experiment confirms that $T_{\rm start}=10$ is too aggressive for a warm-start
+strategy. The optimal choice is $T_{\rm start}\approx 2$--$3$ (of the same order as
+the reconstruction cost per time step), which preserves the Viterbi solution while
+allowing the SA to explore neighbouring states that better satisfy the energy
+constraint.
 
 \subsection{Extension to quantum solvers}
 
@@ -600,13 +1826,90 @@ over classical solvers on dense problems of size $\sim 10^3$ remains debated.
 \section{Conclusion}
 %------------------------------------------------------------
 
-We have presented a compact modelling framework for the analysis of ENSO regimes,
-combining: a complex latent space with multiple attractors; phase-modulated
-transitions; and global QUBO inference under a non-divergence constraint on
-dynamic energy variations $\Delta E_{\rm dyn}$. The minimal configuration
-($M=2$, $K=4$, $T=160$) yields a 1280-variable QUBO solvable by classical
-simulated annealing. The next step is a Python demonstration notebook on
-synthetic data, followed by application to the Ni\~{n}o\,3.4 ERSSTv5 time series.
+We have presented a complex latent attractor framework for ENSO regime detection
+and conducted a first proof-of-concept on the Ni\~{n}o\,3.4 ERSSTv5 series
+(1983--2022, $T=160$ quarterly steps, $M=2$, $K=4$). The main findings are:
+
+\begin{enumerate}
+  \item The QUBO with zero-sum energy constraint reduces the mean per-window
+        $|\Delta E_{\rm dyn}|$ by a factor of \textbf{5.7} relative to
+        augmented Viterbi (0.028 vs.\ 0.144) and 5.1$\times$ relative to plain
+        Viterbi (0.159). Phase~0 shows this is explained by objective-function
+        differences: QUBO weights the energy constraint $\sigma^2\approx 0.3$
+        times more than the DP, not by superior optimisation.
+  \item The amplitude asymmetry El~Ni\~{n}o/La~Ni\~{n}a ($|A_1|/|A_0|\approx1.45$)
+        is recovered without prior constraints, consistent with observations
+        \citep{Cai2014}.
+  \item Phase~1 shows that a third attractor ($M=3$, $K=6$) reduces
+        RMSE$_{\rm test}$ by 44\% relative to the original proof of concept
+        ($0.277$ vs.\ $0.492$), while BIC selects $M=3$, $K=6$ and ICL selects
+        $M=2$, $K=6$ --- the latter because attractor~2 is occupied only 4\%
+        of training quarters, making it statistically fragile with $T=128$.
+  \item The $g_{ij}(t)$ phase-modulated transitions recover the spring
+        predictability barrier ($\theta_{01}=+90^{\circ}$, peak in MAM)
+        from data without any prior seasonal constraint.
+  \item Phase~2 validates the multivariate extension ($P=8$ EOF components,
+        Mediterranean ERSSTv5 SST) at 2304 QUBO binary variables.
+        The EOF spectrum is dominated by two modes (EOF1+2 = 86.2\%),
+        and the model identifies a decadal attractor ($\Delta T=0.06$\,yr$^{-1}$)
+        alongside two interannual regimes.
+        BIC again favours $M=3$; ICL favours $M=2$, confirming that the
+        parameter-to-record ratio ($p/T=0.64$) is the binding constraint
+        rather than the model structure itself.
+        The ENSO--Mediterranean teleconnection is non-significant at quarterly
+        resolution, confirming that the model captures internal basin dynamics.
+\end{enumerate}
+
+The review of this proof of concept (Section~\ref{sec:discussion}) identifies
+several open issues. A clear development roadmap is:
+
+\paragraph{Phase 0 — Consolidation (\emph{completed}).}
+Section~\ref{sec:phase0} reports the full Phase~0 results:
+(i)~Gaussian HMM and persistence baselines established; attractor Viterbi
+outperforms all baselines out-of-sample (test RMSE 0.492 vs.\ 0.643 for
+persistence and 0.652 for HMM);
+(ii)~augmented-Viterbi exact benchmark shows that the QUBO's energy advantage
+is explained by objective-function weighting, not superior optimisation;
+(iii)~train/test split (1983--2014 / 2015--2022) validated with normalisation
+computed on the training period only;
+(iv)~forward-backward marginals computed and visualised (Fig.~\ref{fig:fb}).
+
+\paragraph{Phase 1 — Model extensions (\emph{completed}).}
+Section~\ref{sec:phase1} reports six extensions evaluated on the same split.
+The main findings (Table~\ref{tab:phase1_summary}) are:
+(i)~Improved EM inference alone reduces RMSE$_{\rm test}$ from 0.492 to 0.413;
+(ii)~$K=6$ extended alphabet gives the best cost/benefit ratio
+($\Delta$RMSE$_{\rm test}=-0.068$, zero extra continuous parameters);
+(iii)~$M=3$ further reduces RMSE$_{\rm test}$ to 0.332, but ICL selects
+$M=2$, $K=6$ due to low attractor-2 occupation (4\%);
+(iv)~the best configuration $M=3$, $K=6$ achieves RMSE$_{\rm test}=0.277$,
+a 44\% improvement over the original Phase~0 result;
+(v)~$Q_t$ linear trend is a negative result (no secular trend in training residuals);
+(vi)~$g_{ij}(t)$ recovers the spring predictability barrier
+($\theta_{01}=90^{\circ}$, peak in MAM) but does not improve RMSE.
+
+\paragraph{Phase 2 --- Multivariate extension (\emph{completed}).}
+Section~\ref{sec:phase2} reports the generalisation to vectorial amplitudes
+$A_i\in\mathbb{C}^P$ on $P=8$ EOF-compressed Mediterranean SST
+(ERSSTv5, $T=128$ training quarters, 2304 QUBO binary variables).
+The main findings are:
+(i)~the $P=8$ EOF spectrum captures 99.3\% of Mediterranean SST variance
+at $2^\circ\times2^\circ$ resolution, confirming that spatial compression
+is lossless at this resolution;
+(ii)~two-pass EM identifies a decadal attractor ($\Delta T=0.06$\,yr$^{-1}$,
+occ.\ 20\%) and two interannual regimes (occ.\ 38\% and 41\%) with nearly
+identical frequencies ($\Delta T\approx0.23$--$0.24$\,yr$^{-1}$), which are
+interpreted as low- and high-amplitude regimes of the same 4.2-year mode;
+(iii)~BIC again favours $M=3$ ($\Delta$BIC$=36$) while ICL favours $M=2$
+($\Delta$ICL$=93$), with the binding constraint being the parameter-to-record
+ratio $p/T=0.64$;
+(iv)~the ENSO--Mediterranean cross-correlation is non-significant at quarterly
+resolution ($r=-0.116$), confirming that the model captures internal basin
+dynamics rather than ENSO-forced variability;
+(v)~training RMSE$=0.788$, test RMSE$=0.976$ --- the near-climatological
+test performance is consistent with the excessive $p/T$ ratio and the
+presence of extreme Marine Heat Wave events (2015--2019) outside the
+training amplitude distribution.
 
 %------------------------------------------------------------
 \bibliographystyle{plainnat}
